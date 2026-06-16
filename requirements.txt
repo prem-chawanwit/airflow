@@ -1,0 +1,28 @@
+# ==============================================================================
+# Python dependencies สำหรับ Airflow Ingestion Pipeline
+# ฐาน image: apache/airflow:2.10.5
+# ------------------------------------------------------------------------------
+# หมายเหตุ: ปล่อย provider ของ azure/fab/odbc ไว้แบบไม่ pin เวอร์ชัน เพื่อให้ pip
+# เลือกเวอร์ชันที่เข้ากันได้กับ Airflow 2.10.5 โดยอัตโนมัติ
+# ==============================================================================
+
+# FAB provider: จำเป็นสำหรับ webserver auth / RBAC บน Airflow 2.10+
+apache-airflow-providers-fab
+
+# Postgres provider: ใช้โดย DAG (PostgresHook) เขียน/อ่าน appdb
+apache-airflow-providers-postgres
+
+# Azure provider: WASB/Blob, Azure SQL ฯลฯ (ใช้ตอนต่อ Azure ในอนาคต)
+apache-airflow-providers-microsoft-azure
+
+# ODBC provider: ใช้คู่กับ ODBC Driver 18 เพื่อต่อ Azure SQL
+apache-airflow-providers-odbc
+
+# Authlib: ใช้สำหรับ OAuth / Azure AD SSO ผ่าน webserver_config.py
+authlib
+
+# ------------------------------------------------------------------------------
+# (อนาคต) pyodbc สำหรับเชื่อมต่อ Azure SQL ผ่าน mssql+pyodbc
+# ต้อง build image ด้วย --build-arg INSTALL_MSSQL=true เพื่อให้มี msodbcsql18 ก่อน
+# pyodbc
+# ------------------------------------------------------------------------------

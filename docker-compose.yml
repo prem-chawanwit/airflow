@@ -1,0 +1,150 @@
+# ==============================================================================
+# Airflow Ingestion Pipeline - docker compose (local development)
+# ------------------------------------------------------------------------------
+# - Executor: LocalExecutor
+# - Metadata DB: Postgres container แยกต่างหาก (service name = postgres)
+# - Application/target DB: appdb (สร้างอัตโนมัติโดย scripts/init_postgres)
+# - พร้อมสลับไปใช้ Azure SQL ภายนอกในอนาคตด้วย docker-compose.azuresql.yml
+#
+# ใช้งาน:  docker compose up -d
+# ตั้งค่าเพิ่มเติมผ่านไฟล์ .env (ดูตัวอย่างที่ .env.example)
+# ==============================================================================
+
+# ---------------------------------------------------------------------------
+# ค่าคอนฟิกร่วม (YAML anchor) ใช้ซ้ำในทุก service ของ Airflow
+# ---------------------------------------------------------------------------
+x-airflow-common: &airflow-common
+  # build จาก Dockerfile ในโฟลเดอร์นี้ พร้อมส่ง ARG INSTALL_MSSQL
+  # (ค่าเริ่มต้น false; ตั้ง INSTALL_MSSQL=true ใน .env เมื่อต้องการ ODBC Driver 18)
+  build:
+    context: .
+    dockerfile: Dockerfile
+    args:
+      INSTALL_MSSQL: ${INSTALL_MSSQL:-false}
+  image: airflow-ingestion:latest
+  environment:
+    &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    # Metadata DB: ดึงจาก .env ได้ ถ้าไม่ตั้งจะ default เป็น postgres ในเครื่อง
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: ${AIRFLOW__DATABASE__SQL_ALCHEMY_CONN:-postgresql+psycopg2://airflow:airflow@postgres:5432/airflow}
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY:-}
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW__WEBSERVER__SECRET_KEY:-}
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: 'true'
+    # Airflow connection สำหรับ application/target DB (appdb) ที่ DAG จะเขียนข้อมูลลง
+    AIRFLOW_CONN_APP_DB: ${AIRFLOW_CONN_APP_DB:-postgresql+psycopg2://airflow:airflow@postgres:5432/appdb}
+    # เลือก auth backend: db (ค่าเริ่มต้น) หรือ oauth (Azure AD SSO)
+    AUTH_BACKEND: ${AUTH_BACKEND:-db}
+    # ตัวแปร Azure AD SSO (อ่านโดย config/webserver_config.py)
+    AZURE_OAUTH_CLIENT_ID: ${AZURE_OAUTH_CLIENT_ID:-}
+    AZURE_OAUTH_CLIENT_SECRET: ${AZURE_OAUTH_CLIENT_SECRET:-}
+    AZURE_OAUTH_TENANT_ID: ${AZURE_OAUTH_TENANT_ID:-}
+    # ผู้ใช้ admin เริ่มต้น (ใช้ตอน airflow-init เมื่อเป็น db auth)
+    _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USERNAME:-admin}
+    _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-admin}
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./plugins:/opt/airflow/plugins
+    - ./scripts:/opt/airflow/scripts
+    - ./config/webserver_config.py:/opt/airflow/webserver_config.py
+    - airflow-logs:/opt/airflow/logs
+  # รันด้วย UID จาก host (default 50000) และ group 0 ตามแนวทางของ Airflow image
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  # ---------------------------------------------------------------------------
+  # Postgres: เก็บ metadata ของ Airflow + โฮสต์ appdb (application DB)
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-db-volume:/var/lib/postgresql/data
+      # สคริปต์ init จะสร้าง database appdb ตอน container เริ่มครั้งแรก
+      - ./scripts/init_postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    ports:
+      - "5432:5432"
+    restart: always
+
+  # ---------------------------------------------------------------------------
+  # airflow-init: migrate DB, สร้าง admin (db auth), แล้ว bootstrap RBAC
+  # รันเป็น root (0:0) เพื่อแก้สิทธิ์ของ volume logs ได้
+  # ---------------------------------------------------------------------------
+  airflow-init:
+    <<: *airflow-common
+    user: "0:0"
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        set -e
+        # แก้สิทธิ์โฟลเดอร์ logs ให้ user airflow (50000) เขียนได้
+        mkdir -p /opt/airflow/logs
+        chown -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/logs
+
+        # migrate โครงสร้าง metadata DB
+        airflow db migrate
+
+        # สร้าง admin user เฉพาะกรณี db auth (oauth ใช้ Azure AD แทน)
+        # ใช้ "|| true" กันพังหากผู้ใช้มีอยู่แล้ว (idempotent)
+        if [ "${AUTH_BACKEND:-db}" = "db" ]; then
+          airflow users create \
+            --username "${AIRFLOW_ADMIN_USERNAME:-admin}" \
+            --password "${AIRFLOW_ADMIN_PASSWORD:-admin}" \
+            --firstname Admin \
+            --lastname User \
+            --role Admin \
+            --email admin@example.com || true
+        fi
+
+        # bootstrap RBAC (ไฟล์นี้ดูแลโดย agent อื่น) ต้องรันหลัง db migrate
+        python /opt/airflow/scripts/bootstrap_rbac.py
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------------------
+  # Webserver: UI ที่พอร์ต 8080
+  # ---------------------------------------------------------------------------
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------------------
+  # Scheduler: ตัวจัดคิว/รัน DAG
+  # ---------------------------------------------------------------------------
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    restart: always
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-db-volume:
+  airflow-logs:

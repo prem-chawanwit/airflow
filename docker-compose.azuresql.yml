@@ -1,0 +1,42 @@
+# ==============================================================================
+# OVERRIDE FILE - (อนาคต) ใช้ Azure SQL ภายนอกเป็น metadata/app database
+# ------------------------------------------------------------------------------
+# ไฟล์นี้เป็น "ตัวอย่าง/เดโม" ของการสลับไปใช้ Azure SQL โดยไม่ต้องแก้ไฟล์หลัก
+#
+# วิธีใช้:
+#   1) build image ให้มี Microsoft ODBC Driver 18 ก่อน (จำเป็นสำหรับ mssql+pyodbc):
+#        INSTALL_MSSQL=true docker compose build
+#      และอย่าลืม uncomment บรรทัด pyodbc ใน requirements.txt
+#
+#   2) ตั้งค่า AZURE_SQL_CONN ใน .env (ดูตัวอย่างใน .env.example)
+#
+#   3) รันโดย "ข้าม" service postgres ในเครื่อง (เพราะใช้ DB ภายนอกแล้ว)
+#      ระบุเฉพาะ service ที่ต้องการ:
+#        docker compose -f docker-compose.yml -f docker-compose.azuresql.yml \
+#          up airflow-init airflow-webserver airflow-scheduler
+#
+# หมายเหตุเรื่อง depends_on:
+#   compose ไม่สามารถ "ลบ" depends_on ของไฟล์ฐานผ่าน override ได้ตรง ๆ
+#   ดังนั้นแนวทางที่ง่ายที่สุดคือ "ไม่สั่ง up service postgres" ตามคำสั่งข้างบน
+#   (ระบุชื่อ service ที่ต้องการเอง) เพื่อไม่ให้ postgres ในเครื่องถูกสตาร์ท
+# ==============================================================================
+
+x-airflow-azuresql-env: &airflow-azuresql-env
+  # Connection string ตัวอย่างสำหรับ Azure SQL ผ่าน mssql+pyodbc + ODBC Driver 18
+  # รูปแบบเต็ม (ถ้าไม่ได้ตั้ง AZURE_SQL_CONN จะใช้ placeholder ด้านล่างเป็นตัวอย่าง):
+  #   mssql+pyodbc://<user>:<password>@<server>.database.windows.net:1433/<db>?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: ${AZURE_SQL_CONN:-mssql+pyodbc://<user>:<password>@<server>.database.windows.net:1433/<db>?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no}
+
+services:
+  # override เฉพาะ env ที่จำเป็นในแต่ละ service ของ Airflow
+  airflow-init:
+    environment:
+      <<: *airflow-azuresql-env
+
+  airflow-webserver:
+    environment:
+      <<: *airflow-azuresql-env
+
+  airflow-scheduler:
+    environment:
+      <<: *airflow-azuresql-env
