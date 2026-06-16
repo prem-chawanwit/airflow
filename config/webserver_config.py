@@ -97,7 +97,8 @@ if AUTH_BACKEND == "oauth":
                 # api_base_url ของ Microsoft Graph (ใช้ดึงข้อมูลผู้ใช้เพิ่มเติมหากต้องการ)
                 "api_base_url": "https://graph.microsoft.com/v1.0/",
                 "client_kwargs": {
-                    # ขอ scope พื้นฐานของ OIDC + offline_access เพื่อให้ได้ refresh token
+                    # ขอ scope พื้นฐานของ OIDC ("openid" จำเป็นเพื่อให้ได้ id_token
+                    # ซึ่งบรรจุ claim "roles"); เพิ่ม "offline_access" ได้หากต้องการ refresh token
                     "scope": "openid email profile",
                     "resource": AZURE_OAUTH_CLIENT_ID,
                 },

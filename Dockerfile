@@ -7,7 +7,14 @@ FROM apache/airflow:2.10.5
 # --- ติดตั้ง Python dependencies (providers, authlib, ฯลฯ) --------------------
 # คัดลอก requirements.txt ก่อนเพื่อใช้ประโยชน์จาก Docker layer cache
 COPY requirements.txt /requirements.txt
-RUN pip install --no-cache-dir -r /requirements.txt
+
+# ติดตั้งโดยอ้าง "constraints file" ทางการของ Airflow เพื่อ pin เวอร์ชันของ
+# providers ให้เข้ากันได้กับ Airflow 2.10.5 พอดี (กัน apache-airflow-providers-fab
+# เวอร์ชัน 2.x ที่ต้องใช้ Airflow 3.x และทำให้ build reproducible)
+ARG AIRFLOW_VERSION=2.10.5
+ARG PYTHON_VERSION=3.12
+RUN pip install --no-cache-dir -r /requirements.txt \
+    --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
 
 # ==============================================================================
 # (อนาคต) Microsoft ODBC Driver 18 สำหรับเชื่อมต่อ Azure SQL ผ่าน mssql+pyodbc

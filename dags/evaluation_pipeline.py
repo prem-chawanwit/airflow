@@ -82,7 +82,13 @@ def evaluation_pipeline():
 
     @task
     def compute_metrics(stats: dict) -> dict:
-        """คำนวณเมตริกอย่างง่ายจากสถิติที่ได้มา"""
+        """คำนวณเมตริกอย่างง่ายจากสถิติที่ได้มา
+
+        หมายเหตุ: ในเส้นทาง REAL ขั้นตอน validate() ของ ingestion ได้กรอง value=None
+        ออกไปแล้ว ดังนั้น completeness_ratio ของข้อมูลจริงมักจะเป็น 1.0 เสมอ
+        (ตัวเลข < 1.0 จะเห็นได้จากเส้นทาง SIMULATED ที่จงใจสุ่มให้มี null) —
+        เก็บไว้เพื่อสาธิตรูปแบบ quality gate ให้เข้าใจง่าย
+        """
         record_count = stats.get("record_count", 0)
         non_null_count = stats.get("non_null_count", 0)
         completeness_ratio = (
@@ -125,4 +131,4 @@ def evaluation_pipeline():
     report(compute_metrics(fetch_ingested_data()))
 
 
-dag = evaluation_pipeline()
+evaluation_pipeline_dag = evaluation_pipeline()

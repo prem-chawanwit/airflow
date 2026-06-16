@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # Connection id ของฐานข้อมูลปลายทาง (ตั้งค่าผ่าน env var AIRFLOW_CONN_APP_DB)
 APP_DB_CONN_ID = "app_db"
@@ -37,7 +37,7 @@ def generate_fake_records(n: int = 10) -> list[dict]:
 
     ใช้เฉพาะ random + datetime เท่านั้น ไม่มี dependency ภายนอก
     """
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     records: list[dict] = []
     for i in range(1, n + 1):
         records.append(

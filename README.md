@@ -12,7 +12,7 @@
 - **Docker + Database แยก container**: Airflow (`LocalExecutor`) + Postgres 16 อยู่คนละ container แต่ repo เดียวกัน
 - **พร้อมต่อ Azure SQL**: connection ของ metadata DB อ่านจาก env ทั้งหมด สลับได้ด้วย `docker-compose.azuresql.yml` โดยไม่ต้องแก้ไฟล์หลัก
 - **Azure AD SSO**: login ผ่าน Azure AD (OAuth2/OIDC) เลือกเปิดผ่าน `AUTH_BACKEND=oauth`
-- **สิทธิ์แยกตาม use case**: `IngestionTeam` / `EvaluationTeam` เห็นได้เฉพาะ DAG ของทีมตัวเอง (เช่น `user1` เข้าถึงได้เฉพาะ DAG `ingestion` เท่านั้น ไม่เห็น DAG `evaluation`)
+- **สิทธิ์แยกตาม use case**: `IngestionTeam` / `EvaluationTeam` เห็นได้เฉพาะ DAG ของทีมตัวเอง (เช่น `user1` เข้าถึงได้เฉพาะ `ingestion_pipeline` เท่านั้น ไม่เห็น `evaluation_pipeline`) — บังคับใช้จริงด้วย `access_control` รายตัว DAG ส่วน tag ใช้เพื่อจัดกลุ่ม/มองเห็นง่าย
 - **DAG จำลองเข้าใจง่าย**: `ingestion_pipeline` และ `evaluation_pipeline`
 
 ---
@@ -33,6 +33,7 @@
 │   └── init_postgres/
 │       └── 01_init_appdb.sql      # สร้าง database "appdb" ตอน postgres เริ่มครั้งแรก
 ├── dags/
+│   ├── common/__init__.py         # ทำให้ common เป็น importable package
 │   ├── common/helpers.py          # helper ร่วม (default_args, fake data, conn id)
 │   ├── ingestion_pipeline.py      # DAG จำลอง: extract -> validate -> load
 │   └── evaluation_pipeline.py     # DAG จำลอง: fetch -> compute_metrics -> report
@@ -136,25 +137,38 @@ fetch_ingested_data  ->  compute_metrics  ->  report
 
 ---
 
-## สลับไปใช้ Azure SQL ภายนอก (อนาคต)
+## ต่อฐานข้อมูลภายนอกบน Azure (อนาคต)
 
-ออกแบบให้เปลี่ยนปลายทางฐานข้อมูลได้โดย **ไม่ต้องแก้ไฟล์หลัก**:
+> **ข้อจำกัดสำคัญของ Airflow**: ตั้งแต่ v2.9 เป็นต้นไป Airflow **ไม่รองรับ Microsoft
+> SQL Server เป็น metadata database** อีกต่อไป (รองรับเฉพาะ PostgreSQL / MySQL)
+> ดังนั้นการต่อ Azure จึงแยกเป็น 2 ส่วน:
+>
+> 1. **Metadata DB ของ Airflow** → ใช้ **Azure Database for PostgreSQL (Flexible Server)** (ยังใช้ driver `postgresql+psycopg2` เปลี่ยนแค่ host/credentials)
+> 2. **Application/Target DB** (ที่ DAG เขียนข้อมูลลง) → ใช้ **Azure SQL Database** ผ่าน `mssql+pyodbc` + ODBC Driver 18 (Airflow connection id = `app_db`)
+
+ออกแบบให้เปลี่ยนปลายทางได้โดย **ไม่ต้องแก้ไฟล์หลัก** (ผ่าน `docker-compose.azuresql.yml`):
 
 ```bash
-# 1) build image ให้มี Microsoft ODBC Driver 18
-#    (และ uncomment บรรทัด pyodbc ใน requirements.txt)
+# 0) build image ให้มี Microsoft ODBC Driver 18 (จำเป็นสำหรับ Azure SQL app DB)
+#    และ uncomment บรรทัด pyodbc ใน requirements.txt
 INSTALL_MSSQL=true docker compose build
 
-# 2) ตั้งค่า AZURE_SQL_CONN ใน .env เช่น
-#    AZURE_SQL_CONN=mssql+pyodbc://<user>:<password>@<server>.database.windows.net:1433/<db>?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no
+# 1) ตั้งค่าใน .env (ดูตัวอย่างใน .env.example)
+#    AZURE_PG_CONN=postgresql+psycopg2://<user>:<pwd>@<server>.postgres.database.azure.com:5432/airflow?sslmode=require
+#    AZURE_SQL_APP_CONN=mssql+pyodbc://<user>:<pwd>@<server>.database.windows.net:1433/<db>?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no
 
-# 3) รันโดยข้าม postgres ในเครื่อง (ใช้ DB ภายนอกแทน)
+# 2) รัน init โดย "ข้าม" postgres ในเครื่อง (ใช้ --no-deps)
 docker compose -f docker-compose.yml -f docker-compose.azuresql.yml \
-  up -d airflow-init airflow-webserver airflow-scheduler
+  run --no-deps --rm airflow-init
+
+# 3) สตาร์ท web/scheduler แบบ --no-deps เช่นกัน
+docker compose -f docker-compose.yml -f docker-compose.azuresql.yml \
+  up --no-deps -d airflow-webserver airflow-scheduler
 ```
 
-> เนื่องจาก metadata connection อ่านจาก env `AIRFLOW__DATABASE__SQL_ALCHEMY_CONN`
-> การย้ายไป Azure SQL จึงเป็นแค่การเปลี่ยน connection string เท่านั้น
+> ใช้ `--no-deps` เพราะ `depends_on` ของไฟล์ฐานลบผ่าน override ไม่ได้ (compose merge แบบเพิ่ม)
+> การย้าย metadata จึงเป็นแค่การชี้ `AIRFLOW__DATABASE__SQL_ALCHEMY_CONN` ไปที่ Azure PostgreSQL
+> ส่วนข้อมูลปลายทางย้ายไป Azure SQL ผ่าน connection `app_db`
 
 ---
 
@@ -163,3 +177,8 @@ docker compose -f docker-compose.yml -f docker-compose.azuresql.yml \
 - รัน DAG เดี่ยว ๆ เพื่อทดสอบ: `docker compose run --rm airflow-webserver airflow dags test ingestion_pipeline 2024-01-01`
 - ดู log: `docker compose logs -f airflow-scheduler`
 - ปิดและล้างข้อมูล: `docker compose down -v`
+
+> **หมายเหตุเรื่อง `appdb`**: สคริปต์ `scripts/init_postgres/01_init_appdb.sql` จะรัน
+> **เฉพาะตอนสร้าง volume ของ postgres ครั้งแรกเท่านั้น** หากเคยรันสแตกมาก่อนแล้วเพิ่งมาเพิ่มสคริปต์นี้
+> ให้สร้าง `appdb` เองด้วย `docker compose exec postgres psql -U airflow -c "CREATE DATABASE appdb;"`
+> หรือรีเซ็ตด้วย `docker compose down -v` (ลบข้อมูลทั้งหมด)

@@ -30,7 +30,9 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY:-}
     AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW__WEBSERVER__SECRET_KEY:-}
-    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: 'true'
+    # ปิดการโชว์ค่า config บนหน้าเว็บโดย default (กันรั่ว connection string/secret)
+    # เปิดเป็น 'true' ได้เฉพาะตอน debug บนเครื่อง local เท่านั้น
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: ${AIRFLOW__WEBSERVER__EXPOSE_CONFIG:-false}
     # Airflow connection สำหรับ application/target DB (appdb) ที่ DAG จะเขียนข้อมูลลง
     AIRFLOW_CONN_APP_DB: ${AIRFLOW_CONN_APP_DB:-postgresql+psycopg2://airflow:airflow@postgres:5432/appdb}
     # เลือก auth backend: db (ค่าเริ่มต้น) หรือ oauth (Azure AD SSO)
@@ -75,7 +77,8 @@ services:
       retries: 5
       start_period: 10s
     ports:
-      - "5432:5432"
+      # ผูกกับ localhost เท่านั้น (ไม่เปิด DB ออกสู่ LAN) — เปลี่ยนได้ตามต้องการ
+      - "127.0.0.1:5432:5432"
     restart: always
 
   # ---------------------------------------------------------------------------

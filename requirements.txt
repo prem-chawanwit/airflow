@@ -2,8 +2,9 @@
 # Python dependencies สำหรับ Airflow Ingestion Pipeline
 # ฐาน image: apache/airflow:2.10.5
 # ------------------------------------------------------------------------------
-# หมายเหตุ: ปล่อย provider ของ azure/fab/odbc ไว้แบบไม่ pin เวอร์ชัน เพื่อให้ pip
-# เลือกเวอร์ชันที่เข้ากันได้กับ Airflow 2.10.5 โดยอัตโนมัติ
+# หมายเหตุ: ไม่ต้อง pin เวอร์ชันที่นี่ เพราะ Dockerfile ติดตั้งโดยใช้ "constraints
+# file" ทางการของ Airflow 2.10.5 ซึ่งจะ pin ทุก provider ให้เข้ากันได้โดยอัตโนมัติ
+# (ดู ARG AIRFLOW_VERSION / PYTHON_VERSION ใน Dockerfile)
 # ==============================================================================
 
 # FAB provider: จำเป็นสำหรับ webserver auth / RBAC บน Airflow 2.10+

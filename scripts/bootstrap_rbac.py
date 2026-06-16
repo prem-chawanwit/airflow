@@ -40,11 +40,23 @@ DEMO_USERS = [
 ]
 
 
+# resource (view_menu) ระดับ "ภาพรวมทุก DAG" ที่ต้องตัดออกจาก base perms ของทีม
+# เพื่อไม่ให้ทีมเห็น/แจกแจง DAG ของทีมอื่นผ่านหน้า aggregate เหล่านี้
+# (DAG Dependencies / Datasets / Cluster Activity ใน Airflow 2.10 ไม่ได้กรองราย DAG)
+_GLOBAL_DAG_VIEWS = {
+    "DAGs",
+    "DAG Dependencies",
+    "Datasets",
+    "Dataset",
+    "Cluster Activity",
+}
+
+
 def _is_dag_resource(resource_name):
-    """True ถ้า resource (view_menu) เป็นสิทธิ์ระดับ DAG ที่เราต้องการตัดออก."""
+    """True ถ้า resource (view_menu) เป็นสิทธิ์ระดับ DAG/aggregate ที่เราต้องการตัดออก."""
     if not resource_name:
         return False
-    return resource_name == "DAGs" or resource_name.startswith("DAG:")
+    return resource_name in _GLOBAL_DAG_VIEWS or resource_name.startswith("DAG:")
 
 
 def _permission_resource_name(perm):
@@ -82,6 +94,14 @@ def _get_role_permissions(role):
 
 def ensure_team_roles(sm):
     """สร้าง/อัปเดต custom roles ของทีม พร้อมให้สิทธิ์ UI พื้นฐาน (ตัด DAG ออก)."""
+    # บังคับ sync default roles/permissions ก่อน เพื่อให้แน่ใจว่า "Viewer" ถูก
+    # populate สิทธิ์ครบแล้ว ไม่ว่าจะรันหลัง db migrate ในจังหวะใด (กันกรณี clone
+    # ได้สิทธิ์ไม่ครบเพราะ timing)
+    try:
+        sm.sync_roles()
+    except Exception as exc:  # pragma: no cover - defensive
+        log.warning("sm.sync_roles() ล้มเหลว/ข้าม: %s", exc)
+
     # หา role "Viewer" ที่เป็น baseline ของสิทธิ์ read-only UI
     viewer = sm.find_role("Viewer")
     if viewer is None:
@@ -178,20 +198,20 @@ def main():
                 auth_backend,
             )
 
-    # สรุปผล
-    log.info("---------------------------------------------------------")
-    log.info("RBAC bootstrap summary:")
-    for role_name in ["Admin"] + TEAM_ROLES:
-        role = sm.find_role(role_name)
-        status = "OK" if role is not None else "MISSING"
-        log.info("  role %-15s : %s", role_name, status)
-    if auth_backend == "db":
-        for username, _, _, role_name, _ in DEMO_USERS:
-            user = sm.find_user(username=username)
-            status = "OK" if user is not None else "MISSING"
-            log.info("  user %-15s : %s (role=%s)", username, status, role_name)
-    log.info("---------------------------------------------------------")
-    log.info("RBAC bootstrap done.")
+        # สรุปผล (อยู่ภายใน app_context เพื่อให้ query ผ่าน session ได้อย่างปลอดภัย)
+        log.info("---------------------------------------------------------")
+        log.info("RBAC bootstrap summary:")
+        for role_name in ["Admin"] + TEAM_ROLES:
+            role = sm.find_role(role_name)
+            status = "OK" if role is not None else "MISSING"
+            log.info("  role %-15s : %s", role_name, status)
+        if auth_backend == "db":
+            for username, _, _, role_name, _ in DEMO_USERS:
+                user = sm.find_user(username=username)
+                status = "OK" if user is not None else "MISSING"
+                log.info("  user %-15s : %s (role=%s)", username, status, role_name)
+        log.info("---------------------------------------------------------")
+        log.info("RBAC bootstrap done.")
 
 
 if __name__ == "__main__":

@@ -62,8 +62,9 @@ def ingestion_pipeline():
     def load(records: list[dict]) -> int:
         """เขียนข้อมูลลง Postgres ผ่าน connection id "app_db"
 
-        import ของ PostgresHook อยู่ภายในฟังก์ชัน และห่อด้วย try/except
-        เพื่อให้ DAG ยัง parse ได้แม้ provider ไม่ถูกติดตั้ง
+        import ของ PostgresHook ถูกย้ายมาไว้ใน task (รันตอน runtime ไม่ใช่ parse time)
+        จับเฉพาะ ImportError กรณี provider ยังไม่ถูกติดตั้งเท่านั้น —
+        ส่วน error จากฐานข้อมูลจริงจะปล่อยให้ raise เพื่อให้ retry/แจ้งเตือนทำงานตามปกติ
         """
         try:
             from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -73,35 +74,31 @@ def ingestion_pipeline():
             )
             return 0
 
-        try:
-            hook = PostgresHook(postgres_conn_id=APP_DB_CONN_ID)
-            hook.run(
-                """
-                CREATE TABLE IF NOT EXISTS ingestion_records (
-                    id INT,
-                    source TEXT,
-                    value DOUBLE PRECISION,
-                    ingested_at TIMESTAMP
-                )
-                """
+        hook = PostgresHook(postgres_conn_id=APP_DB_CONN_ID)
+        hook.run(
+            """
+            CREATE TABLE IF NOT EXISTS ingestion_records (
+                id INT,
+                source TEXT,
+                value DOUBLE PRECISION,
+                ingested_at TIMESTAMP
             )
-            rows = [
-                (r["id"], r["source"], r["value"], r["ingested_at"])
-                for r in records
-            ]
-            hook.insert_rows(
-                table="ingestion_records",
-                rows=rows,
-                target_fields=["id", "source", "value", "ingested_at"],
-            )
-            log.info("Loaded %d records into ingestion_records", len(rows))
-            return len(rows)
-        except Exception as exc:  # noqa: BLE001 - log แล้วไม่ให้ DAG พังตอน parse
-            log.error("เกิดข้อผิดพลาดระหว่างเขียนข้อมูลลงฐานข้อมูล: %s", exc)
-            return 0
+            """
+        )
+        rows = [
+            (r["id"], r["source"], r["value"], r["ingested_at"])
+            for r in records
+        ]
+        hook.insert_rows(
+            table="ingestion_records",
+            rows=rows,
+            target_fields=["id", "source", "value", "ingested_at"],
+        )
+        log.info("Loaded %d records into ingestion_records", len(rows))
+        return len(rows)
 
     # ผูกลำดับงานผ่านการส่งค่าคืนแบบ TaskFlow: extract -> validate -> load
     load(validate(extract()))
 
 
-dag = ingestion_pipeline()
+ingestion_pipeline_dag = ingestion_pipeline()
