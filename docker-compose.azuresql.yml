@@ -1,0 +1,58 @@
+# ==============================================================================
+# OVERRIDE FILE - (อนาคต) ใช้ฐานข้อมูลภายนอกบน Azure
+# ------------------------------------------------------------------------------
+# สำคัญ (ข้อจำกัดของ Airflow):
+#   Airflow ตั้งแต่ 2.9 ขึ้นไป "ไม่รองรับ" Microsoft SQL Server เป็น metadata DB
+#   อีกต่อไป (รองรับเฉพาะ PostgreSQL / MySQL). ดังนั้นการต่อ Azure จึงแบ่งเป็น 2 ส่วน:
+#
+#   1) METADATA DB ของ Airflow  -> ใช้ "Azure Database for PostgreSQL (Flexible Server)"
+#        (ยังคงใช้ driver postgresql+psycopg2 เหมือนเดิม เปลี่ยนแค่ host/credentials)
+#        ตั้งค่าใน .env ผ่าน AZURE_PG_CONN
+#
+#   2) APPLICATION/TARGET DB (ที่ DAG เขียนข้อมูลลง)  -> ใช้ "Azure SQL Database"
+#        ผ่าน mssql+pyodbc + ODBC Driver 18  (Airflow connection id = app_db)
+#        ตั้งค่าใน .env ผ่าน AZURE_SQL_APP_CONN
+#        *ต้อง* build image ด้วย INSTALL_MSSQL=true และ uncomment pyodbc ใน requirements.txt
+#
+# ------------------------------------------------------------------------------
+# วิธีใช้ (ข้าม postgres ในเครื่อง เพราะใช้ DB ภายนอกแล้ว):
+#
+#   # 0) build image ให้รวม ODBC Driver 18 (จำเป็นสำหรับ Azure SQL app DB)
+#   INSTALL_MSSQL=true docker compose build
+#
+#   # 1) ตั้งค่า AZURE_PG_CONN และ AZURE_SQL_APP_CONN ใน .env (ดู .env.example)
+#
+#   # 2) รัน init แบบ --no-deps เพื่อไม่ให้ postgres ในเครื่องถูกสตาร์ท
+#   docker compose -f docker-compose.yml -f docker-compose.azuresql.yml \
+#     run --no-deps --rm airflow-init
+#
+#   # 3) สตาร์ท web/scheduler แบบ --no-deps เช่นกัน
+#   docker compose -f docker-compose.yml -f docker-compose.azuresql.yml \
+#     up --no-deps -d airflow-webserver airflow-scheduler
+#
+# หมายเหตุ: ใช้ --no-deps เพราะ depends_on ของไฟล์ฐาน "ลบผ่าน override ไม่ได้"
+# (compose จะ merge แบบเพิ่ม ไม่ใช่ลบ). --no-deps จึงเป็นวิธีที่ชัดเจนที่สุด
+# ในการไม่สตาร์ท service postgres ที่ไม่ต้องการ
+# ==============================================================================
+
+x-airflow-azure-env: &airflow-azure-env
+  # (1) METADATA DB -> Azure Database for PostgreSQL Flexible Server
+  #     ตัวอย่าง: postgresql+psycopg2://<user>:<password>@<server>.postgres.database.azure.com:5432/airflow?sslmode=require
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: ${AZURE_PG_CONN:-postgresql+psycopg2://<user>:<password>@<server>.postgres.database.azure.com:5432/airflow?sslmode=require}
+  # (2) APPLICATION/TARGET DB -> Azure SQL Database ผ่าน mssql+pyodbc + ODBC Driver 18
+  #     ตัวอย่าง: mssql+pyodbc://<user>:<password>@<server>.database.windows.net:1433/<db>?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no
+  AIRFLOW_CONN_APP_DB: ${AZURE_SQL_APP_CONN:-mssql+pyodbc://<user>:<password>@<server>.database.windows.net:1433/<db>?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no}
+
+services:
+  # override เฉพาะ env DB ในแต่ละ service ของ Airflow (ไม่แตะ postgres ในเครื่อง)
+  airflow-init:
+    environment:
+      <<: *airflow-azure-env
+
+  airflow-webserver:
+    environment:
+      <<: *airflow-azure-env
+
+  airflow-scheduler:
+    environment:
+      <<: *airflow-azure-env
