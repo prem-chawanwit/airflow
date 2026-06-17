@@ -8,10 +8,6 @@ separate **Postgres 16** container. It ships two DAGs (`ingestion_pipeline`,
 `evaluation_pipeline`), tag/`access_control`-based RBAC, and optional Azure AD SSO.
 Full setup/run docs (including the Azure SQL / SSO paths) live in `README.md`.
 
-> Note: the actual project files live on the `cursor/airflow-ingestion-pipeline-72d4`
-> branch. The `main` branch is currently an empty placeholder (only `README.md`),
-> so there is nothing to run when checked out on `main`.
-
 ### Environment (already handled by the snapshot + update script)
 - Docker Engine + Compose plugin are installed in the VM snapshot. There is **no systemd**;
   the Docker daemon is started by the startup update script (`dockerd` via `nohup`), not `systemctl`.
